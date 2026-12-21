@@ -158,6 +158,12 @@ natholeAnalysisDataReserveHours = 168
 # Like sshd's ClientAliveInterval and ClientAliveCountMax.
 # sshTunnelGateway.heartbeatInterval = 30
 # sshTunnelGateway.heartbeatCountMax = 3
+# Connections over this many handshakes in progress are closed before the key
+# exchange, so a reconnect storm cannot starve the CPU. 0 = 64 per CPU, -1 = no cap.
+# sshTunnelGateway.maxConcurrentHandshakes = 0
+# Seconds for the SSH handshake, and then for the forward request and command.
+# sshTunnelGateway.handshakeTimeout = 10
+# sshTunnelGateway.forwardRequestTimeout = 10
 
 [[httpPlugins]]
 name = "user-manager"

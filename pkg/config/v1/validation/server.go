@@ -61,6 +61,12 @@ func (v *ConfigValidator) ValidateServerConfig(c *v1.ServerConfig) (Warning, err
 		}
 	}
 
+	if c.SSHTunnelGateway.HandshakeTimeout < 0 {
+		errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.handshakeTimeout must be non-negative"))
+	}
+	if c.SSHTunnelGateway.ForwardRequestTimeout < 0 {
+		errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.forwardRequestTimeout must be non-negative"))
+	}
 	if db := c.SSHTunnelGateway.AuthorizedKeysDB; db != nil {
 		if db.DSN == "" {
 			errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.authorizedKeysDB.dsn is required when authorizedKeysDB is set"))
