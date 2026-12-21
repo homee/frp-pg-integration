@@ -97,39 +97,15 @@ func NewGateway(
 	sshConfig.NoClientAuth = authDB == nil && cfg.AuthorizedKeysFile == ""
 
 	sshConfig.PublicKeyCallback = func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-		if authDB != nil {
-			// Look up by the marshaled public key blob (BYTEA in Postgres,
-			// map key in the DynamoDB snapshot).
-			// Alternative: pass ssh.FingerprintSHA256(key) instead — the DB
-			// then stores a "SHA256:..." string keyed column. Both work; raw
-			// bytes is more direct, fingerprint is friendlier to log/audit.
-			user, ok, err := authDB.LookupUser(context.Background(), key.Marshal())
-			if err != nil {
-				log.Errorf("authorized keys db lookup error: %v", err)
-				return nil, fmt.Errorf("internal error")
-			}
-			if !ok {
-				return nil, fmt.Errorf("unknown public key for remoteAddr %q", conn.RemoteAddr())
-			}
-			return &ssh.Permissions{
-				Extensions: map[string]string{"user": user},
-			}, nil
-		}
-
-		authorizedKeysMap, err := loadAuthorizedKeysFromFile(cfg.AuthorizedKeysFile)
+		user, err := lookupUser(context.Background(), cfg.AuthorizedKeysFile, authDB, key)
 		if err != nil {
-			log.Errorf("load authorized keys file error: %v", err)
-			return nil, fmt.Errorf("internal error")
+			return nil, err
 		}
-
-		user, ok := authorizedKeysMap[string(key.Marshal())]
-		if !ok {
+		if user == "" {
 			return nil, fmt.Errorf("unknown public key for remoteAddr %q", conn.RemoteAddr())
 		}
 		return &ssh.Permissions{
-			Extensions: map[string]string{
-				"user": user,
-			},
+			Extensions: map[string]string{"user": user},
 		}, nil
 	}
 
@@ -179,6 +155,40 @@ func (g *Gateway) handleConn(conn net.Conn) {
 	if err := ts.Run(); err != nil {
 		log.Errorf("ssh tunnel server run error: %v", err)
 	}
+}
+
+// lookupUser returns the user a public key logs in as, or "" for an unknown key.
+// The authorized keys file is asked first, so a few fixed keys can sit next to
+// a database. An unreadable file only fails the login when there is no
+// database to fall back to.
+func lookupUser(ctx context.Context, file string, db KeyLookup, key ssh.PublicKey) (string, error) {
+	blob := key.Marshal()
+	if file != "" {
+		keys, err := loadAuthorizedKeysFromFile(file)
+		switch {
+		case err == nil:
+			if user, ok := keys[string(blob)]; ok {
+				return user, nil
+			}
+		case db == nil:
+			log.Errorf("load authorized keys file error: %v", err)
+			return "", fmt.Errorf("internal error")
+		default:
+			log.Warnf("load authorized keys file error, asking the database only: %v", err)
+		}
+	}
+	if db == nil {
+		return "", nil
+	}
+	user, ok, err := db.LookupUser(ctx, blob)
+	if err != nil {
+		log.Errorf("authorized keys db lookup error: %v", err)
+		return "", fmt.Errorf("internal error")
+	}
+	if !ok {
+		return "", nil
+	}
+	return user, nil
 }
 
 func loadAuthorizedKeysFromFile(path string) (map[string]string, error) {
