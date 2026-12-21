@@ -204,11 +204,14 @@ type TLSServerConfig struct {
 }
 
 type SSHTunnelGateway struct {
-	BindPort              int                     `json:"bindPort,omitempty"`
-	PrivateKeyFile        string                  `json:"privateKeyFile,omitempty"`
-	AutoGenPrivateKeyPath string                  `json:"autoGenPrivateKeyPath,omitempty"`
-	AuthorizedKeysFile    string                  `json:"authorizedKeysFile,omitempty"`
-	AuthorizedKeysDB      *AuthorizedKeysDBConfig `json:"authorizedKeysDB,omitempty"`
+	BindPort              int    `json:"bindPort,omitempty"`
+	PrivateKeyFile        string `json:"privateKeyFile,omitempty"`
+	AutoGenPrivateKeyPath string `json:"autoGenPrivateKeyPath,omitempty"`
+	// AuthorizedKeysFile is an OpenSSH authorized_keys file whose comments are
+	// the user names. With a database configured as well, the file is asked
+	// first and the database for every key the file does not hold.
+	AuthorizedKeysFile string                  `json:"authorizedKeysFile,omitempty"`
+	AuthorizedKeysDB   *AuthorizedKeysDBConfig `json:"authorizedKeysDB,omitempty"`
 	// AuthorizedKeysDynamoDB is the DynamoDB alternative to AuthorizedKeysDB.
 	// At most one of the two may be set.
 	AuthorizedKeysDynamoDB *AuthorizedKeysDynamoDBConfig `json:"authorizedKeysDynamoDB,omitempty"`
@@ -224,7 +227,7 @@ type SSHTunnelGateway struct {
 }
 
 // AuthorizedKeysDBConfig configures a Postgres-backed lookup for SSH
-// authorized keys. When set, it takes precedence over AuthorizedKeysFile.
+// authorized keys, asked for every key AuthorizedKeysFile does not hold.
 //
 // LookupQuery must accept a single $1 parameter — the marshaled SSH
 // public key (binary wire format, BYTEA on the Postgres side) — and
