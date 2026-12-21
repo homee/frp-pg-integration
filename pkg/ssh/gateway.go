@@ -19,8 +19,11 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -47,9 +50,23 @@ type Gateway struct {
 	sshConfig *ssh.ServerConfig
 	authDB    KeyLookup
 
-	heartbeatInterval time.Duration
-	heartbeatCountMax int64
+	tunnelOpts TunnelServerOptions
+
+	// handshakes holds a token per handshake in progress; nil means no cap.
+	handshakes chan struct{}
+	refused    atomic.Int64
+	done       chan struct{}
+	closeOnce  sync.Once
 }
+
+// handshakesPerCPU sizes the default cap. A handshake spends most of its time
+// waiting for the client, so the cap must cover the round trips, not only the
+// key exchange (RSA 4096: about 7 ms of CPU per signature on Graviton 3).
+const handshakesPerCPU = 64
+
+// refusedLogInterval is how often refused connections are summarised: one
+// log line per connection would flood the log in a reconnect storm.
+const refusedLogInterval = 10 * time.Second
 
 func NewGateway(
 	cfg v1.SSHTunnelGateway, bindAddr string,
@@ -122,22 +139,84 @@ func NewGateway(
 		peerServerListener: peerServerListener,
 		sshConfig:          sshConfig,
 		authDB:             authDB,
-		heartbeatInterval:  time.Duration(cfg.HeartbeatInterval) * time.Second,
-		heartbeatCountMax:  cfg.HeartbeatCountMax,
+		tunnelOpts: TunnelServerOptions{
+			HeartbeatInterval:     time.Duration(cfg.HeartbeatInterval) * time.Second,
+			HeartbeatCountMax:     cfg.HeartbeatCountMax,
+			HandshakeTimeout:      time.Duration(cfg.HandshakeTimeout) * time.Second,
+			ForwardRequestTimeout: time.Duration(cfg.ForwardRequestTimeout) * time.Second,
+		},
+		handshakes: newHandshakeLimit(cfg.MaxConcurrentHandshakes),
+		done:       make(chan struct{}),
 	}, nil
 }
 
+// newHandshakeLimit returns the token channel for a cap of max handshakes:
+// zero means handshakesPerCPU per CPU, a negative value no cap (nil).
+func newHandshakeLimit(max int) chan struct{} {
+	if max < 0 {
+		return nil
+	}
+	if max == 0 {
+		max = handshakesPerCPU * runtime.GOMAXPROCS(0)
+	}
+	log.Infof("ssh gateway: at most %d concurrent handshakes", max)
+	return make(chan struct{}, max)
+}
+
 func (g *Gateway) Run() {
+	if g.handshakes != nil {
+		go g.logRefused()
+	}
 	for {
 		conn, err := g.ln.Accept()
 		if err != nil {
 			return
 		}
+		if !g.tryStartHandshake() {
+			g.refused.Add(1)
+			conn.Close()
+			continue
+		}
 		go g.handleConn(conn)
 	}
 }
 
+func (g *Gateway) tryStartHandshake() bool {
+	if g.handshakes == nil {
+		return true
+	}
+	select {
+	case g.handshakes <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *Gateway) endHandshake() {
+	if g.handshakes != nil {
+		<-g.handshakes
+	}
+}
+
+func (g *Gateway) logRefused() {
+	tk := time.NewTicker(refusedLogInterval)
+	defer tk.Stop()
+	for {
+		select {
+		case <-tk.C:
+			if n := g.refused.Swap(0); n > 0 {
+				log.Warnf("ssh gateway: refused %d connections in %s, %d handshakes in progress already",
+					n, refusedLogInterval, cap(g.handshakes))
+			}
+		case <-g.done:
+			return
+		}
+	}
+}
+
 func (g *Gateway) Close() error {
+	g.closeOnce.Do(func() { close(g.done) })
 	err := g.ln.Close()
 	if g.authDB != nil {
 		g.authDB.Close()
@@ -148,8 +227,11 @@ func (g *Gateway) Close() error {
 func (g *Gateway) handleConn(conn net.Conn) {
 	defer conn.Close()
 
-	ts, err := NewTunnelServer(conn, g.sshConfig, g.peerServerListener, g.heartbeatInterval, g.heartbeatCountMax)
+	opts := g.tunnelOpts
+	opts.OnHandshakeDone = sync.OnceFunc(g.endHandshake)
+	ts, err := NewTunnelServer(conn, g.sshConfig, g.peerServerListener, opts)
 	if err != nil {
+		opts.OnHandshakeDone()
 		return
 	}
 	if err := ts.Run(); err != nil {

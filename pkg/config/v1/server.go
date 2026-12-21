@@ -224,6 +224,19 @@ type SSHTunnelGateway struct {
 	// negative value to send checks without asking for an answer. By default,
 	// this value is 3.
 	HeartbeatCountMax int64 `json:"heartbeatCountMax,omitempty"`
+	// MaxConcurrentHandshakes caps the SSH handshakes in progress. A
+	// connection over the cap is closed before any key exchange, so a
+	// reconnect storm cannot starve the CPU with handshakes that time out
+	// half-done; the client retries later. Zero means 64 per CPU
+	// (GOMAXPROCS), a negative value means no cap.
+	MaxConcurrentHandshakes int `json:"maxConcurrentHandshakes,omitempty"`
+	// HandshakeTimeout specifies the seconds a client has to finish the SSH
+	// handshake, including authentication. By default, this value is 10.
+	HandshakeTimeout int64 `json:"handshakeTimeout,omitempty"`
+	// ForwardRequestTimeout specifies the seconds a client has after the
+	// handshake to send its forward request and command. By default, this
+	// value is 10.
+	ForwardRequestTimeout int64 `json:"forwardRequestTimeout,omitempty"`
 }
 
 // AuthorizedKeysDBConfig configures a Postgres-backed lookup for SSH
@@ -264,4 +277,6 @@ func (c *SSHTunnelGateway) Complete() {
 	c.AutoGenPrivateKeyPath = util.EmptyOr(c.AutoGenPrivateKeyPath, "./.autogen_ssh_key")
 	c.HeartbeatInterval = util.EmptyOr(c.HeartbeatInterval, 30)
 	c.HeartbeatCountMax = util.EmptyOr(c.HeartbeatCountMax, 3)
+	c.HandshakeTimeout = util.EmptyOr(c.HandshakeTimeout, 10)
+	c.ForwardRequestTimeout = util.EmptyOr(c.ForwardRequestTimeout, 10)
 }

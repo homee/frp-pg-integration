@@ -73,8 +73,7 @@ type TunnelServer struct {
 	firstChannel   ssh.Channel
 	firstChannelMu sync.Mutex
 
-	heartbeatInterval time.Duration
-	heartbeatCountMax int64
+	opts TunnelServerOptions
 
 	vc                 *virtual.Client
 	peerServerListener *netpkg.InternalListener
@@ -82,30 +81,58 @@ type TunnelServer struct {
 	closeDoneChOnce    sync.Once
 }
 
+// TunnelServerOptions are the per-connection settings of a TunnelServer.
+type TunnelServerOptions struct {
+	HeartbeatInterval time.Duration
+	HeartbeatCountMax int64
+	// HandshakeTimeout bounds the SSH handshake; zero means no bound.
+	HandshakeTimeout time.Duration
+	// ForwardRequestTimeout bounds the wait for the forward request and the
+	// command after the handshake.
+	ForwardRequestTimeout time.Duration
+	// OnHandshakeDone, if set, is called once the handshake has ended,
+	// successfully or not.
+	OnHandshakeDone func()
+}
+
 func NewTunnelServer(
 	conn net.Conn, sc *ssh.ServerConfig, peerServerListener *netpkg.InternalListener,
-	heartbeatInterval time.Duration, heartbeatCountMax int64,
+	opts TunnelServerOptions,
 ) (*TunnelServer, error) {
 	s := &TunnelServer{
 		underlyingConn:     conn,
 		sc:                 sc,
 		peerServerListener: peerServerListener,
-		heartbeatInterval:  heartbeatInterval,
-		heartbeatCountMax:  heartbeatCountMax,
+		opts:               opts,
 		doneCh:             make(chan struct{}),
 	}
 	return s, nil
 }
 
-func (s *TunnelServer) Run() error {
+func (s *TunnelServer) handshake() (*ssh.ServerConn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	if s.opts.OnHandshakeDone != nil {
+		defer s.opts.OnHandshakeDone()
+	}
+	if s.opts.HandshakeTimeout > 0 {
+		_ = s.underlyingConn.SetDeadline(time.Now().Add(s.opts.HandshakeTimeout))
+	}
 	sshConn, channels, requests, err := ssh.NewServerConn(s.underlyingConn, s.sc)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	_ = s.underlyingConn.SetDeadline(time.Time{})
+	return sshConn, channels, requests, nil
+}
+
+func (s *TunnelServer) Run() error {
+	sshConn, channels, requests, err := s.handshake()
 	if err != nil {
 		return err
 	}
 
 	s.sshConn = sshConn
 
-	addr, extraPayload, err := s.waitForwardAddrAndExtraPayload(channels, requests, 3*time.Second)
+	addr, extraPayload, err := s.waitForwardAddrAndExtraPayload(channels, requests, s.opts.ForwardRequestTimeout)
 	if err != nil {
 		return err
 	}
@@ -353,7 +380,7 @@ func parseExecPayload(payload []byte) (string, bool) {
 // like sshd's ClientAliveCountMax. RFC 4254 requires an answer whenever
 // want_reply is set, so even a failure proves the client is alive.
 func (s *TunnelServer) keepAlive(ch ssh.Channel) {
-	tk := time.NewTicker(s.heartbeatInterval)
+	tk := time.NewTicker(s.opts.HeartbeatInterval)
 	defer tk.Stop()
 
 	var unanswered atomic.Int64
@@ -361,16 +388,16 @@ func (s *TunnelServer) keepAlive(ch ssh.Channel) {
 	for {
 		select {
 		case <-tk.C:
-			if s.heartbeatCountMax <= 0 {
+			if s.opts.HeartbeatCountMax <= 0 {
 				if _, err := ch.SendRequest("heartbeat", false, nil); err != nil {
 					return
 				}
 				continue
 			}
 
-			if unanswered.Load() >= s.heartbeatCountMax {
+			if unanswered.Load() >= s.opts.HeartbeatCountMax {
 				// The proxies keep their names until the connection goes.
-				log.Warnf("ssh tunnel client left %d checks unanswered, closing the connection", s.heartbeatCountMax)
+				log.Warnf("ssh tunnel client left %d checks unanswered, closing the connection", s.opts.HeartbeatCountMax)
 				s.closeDoneChOnce.Do(func() {
 					_ = s.sshConn.Close()
 					close(s.doneCh)
