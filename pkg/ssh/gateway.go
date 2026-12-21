@@ -64,7 +64,7 @@ type Gateway struct {
 // key exchange (RSA 4096: about 7 ms of CPU per signature on Graviton 3).
 const handshakesPerCPU = 64
 
-// refusedLogInterval is how often refused connections are summarised: one
+// refusedLogInterval is how often refused connections are summarized: one
 // log line per connection would flood the log in a reconnect storm.
 const refusedLogInterval = 10 * time.Second
 
@@ -150,17 +150,17 @@ func NewGateway(
 	}, nil
 }
 
-// newHandshakeLimit returns the token channel for a cap of max handshakes:
+// newHandshakeLimit returns the token channel for a cap of limit handshakes:
 // zero means handshakesPerCPU per CPU, a negative value no cap (nil).
-func newHandshakeLimit(max int) chan struct{} {
-	if max < 0 {
+func newHandshakeLimit(limit int) chan struct{} {
+	if limit < 0 {
 		return nil
 	}
-	if max == 0 {
-		max = handshakesPerCPU * runtime.GOMAXPROCS(0)
+	if limit == 0 {
+		limit = handshakesPerCPU * runtime.GOMAXPROCS(0)
 	}
-	log.Infof("ssh gateway: at most %d concurrent handshakes", max)
-	return make(chan struct{}, max)
+	log.Infof("ssh gateway: at most %d concurrent handshakes", limit)
+	return make(chan struct{}, limit)
 }
 
 func (g *Gateway) Run() {
