@@ -93,6 +93,9 @@ type TunnelServerOptions struct {
 	// OnHandshakeDone, if set, is called once the handshake has ended,
 	// successfully or not.
 	OnHandshakeDone func()
+	// Claim, if set, is called before an HTTP proxy with a subdomain is
+	// registered, with the login's user and the proxy's name on the server.
+	Claim func(subDomain, user, proxyName string)
 }
 
 func NewTunnelServer(
@@ -207,6 +210,13 @@ func (s *TunnelServer) Run() error {
 		})
 	}()
 
+	if hc, ok := pc.(*v1.HTTPProxyConfig); ok && hc.SubDomain != "" && s.opts.Claim != nil {
+		name := hc.Name
+		if clientCfg.User != "" {
+			name = clientCfg.User + "." + name
+		}
+		s.opts.Claim(hc.SubDomain, clientCfg.User, name)
+	}
 	s.vc.UpdateProxyConfigurer([]v1.ProxyConfigurer{pc})
 
 	if ps, err := s.waitProxyStatusReady(pc.GetBaseConfig().Name, time.Second); err != nil {
@@ -225,6 +235,11 @@ func (s *TunnelServer) Run() error {
 		close(s.doneCh)
 	})
 	return nil
+}
+
+// closeConn ends the client's SSH connection, and with it Run.
+func (s *TunnelServer) closeConn() {
+	_ = s.underlyingConn.Close()
 }
 
 func (s *TunnelServer) writeToClient(data string) {

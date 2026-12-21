@@ -237,6 +237,11 @@ type SSHTunnelGateway struct {
 	// handshake to send its forward request and command. By default, this
 	// value is 10.
 	ForwardRequestTimeout int64 `json:"forwardRequestTimeout,omitempty"`
+	// PreemptibleUsers lists users whose HTTP proxies give up a subdomain
+	// when a login of the user of the same name asks for it, e.g. a bridge
+	// that holds tunnels on behalf of clients that may log in themselves
+	// later. Never the other way round, and never among each other.
+	PreemptibleUsers []string `json:"preemptibleUsers,omitempty"`
 }
 
 // AuthorizedKeysDBConfig configures a Postgres-backed lookup for SSH

@@ -164,6 +164,9 @@ natholeAnalysisDataReserveHours = 168
 # Seconds for the SSH handshake, and then for the forward request and command.
 # sshTunnelGateway.handshakeTimeout = 10
 # sshTunnelGateway.forwardRequestTimeout = 10
+# HTTP proxies of these users give up a subdomain when the user of the same
+# name logs in and asks for it; the other way round they are refused as usual.
+# sshTunnelGateway.preemptibleUsers = ["bridge"]
 
 [[httpPlugins]]
 name = "user-manager"

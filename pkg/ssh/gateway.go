@@ -51,6 +51,7 @@ type Gateway struct {
 	authDB    KeyLookup
 
 	tunnelOpts TunnelServerOptions
+	subDomains *subDomainSessions
 
 	// handshakes holds a token per handshake in progress; nil means no cap.
 	handshakes chan struct{}
@@ -146,12 +147,22 @@ func NewGateway(
 			ForwardRequestTimeout: time.Duration(cfg.ForwardRequestTimeout) * time.Second,
 		},
 		handshakes: newHandshakeLimit(cfg.MaxConcurrentHandshakes),
+		subDomains: newSubDomainSessions(cfg.PreemptibleUsers),
 		done:       make(chan struct{}),
 	}, nil
 }
 
 // newHandshakeLimit returns the token channel for a cap of limit handshakes:
 // zero means handshakesPerCPU per CPU, a negative value no cap (nil).
+// SetProxyGone tells the gateway how to find out that the server has removed
+// a proxy, which a login taking over a subdomain waits for. Call it before
+// Run.
+func (g *Gateway) SetProxyGone(fn func(name string) bool) {
+	if g.subDomains != nil {
+		g.subDomains.proxyGone = fn
+	}
+}
+
 func newHandshakeLimit(limit int) chan struct{} {
 	if limit < 0 {
 		return nil
@@ -233,6 +244,13 @@ func (g *Gateway) handleConn(conn net.Conn) {
 	if err != nil {
 		opts.OnHandshakeDone()
 		return
+	}
+	if g.subDomains != nil {
+		sess := &session{ts: ts, ended: make(chan struct{})}
+		ts.opts.Claim = func(subDomain, user, proxyName string) {
+			g.subDomains.claim(sess, subDomain, user, proxyName)
+		}
+		defer g.subDomains.release(sess)
 	}
 	if err := ts.Run(); err != nil {
 		log.Errorf("ssh tunnel server run error: %v", err)

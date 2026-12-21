@@ -67,6 +67,11 @@ func (v *ConfigValidator) ValidateServerConfig(c *v1.ServerConfig) (Warning, err
 	if c.SSHTunnelGateway.ForwardRequestTimeout < 0 {
 		errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.forwardRequestTimeout must be non-negative"))
 	}
+	for _, u := range c.SSHTunnelGateway.PreemptibleUsers {
+		if u == "" {
+			errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.preemptibleUsers must not hold an empty name"))
+		}
+	}
 	if db := c.SSHTunnelGateway.AuthorizedKeysDB; db != nil {
 		if db.DSN == "" {
 			errs = AppendError(errs, fmt.Errorf("sshTunnelGateway.authorizedKeysDB.dsn is required when authorizedKeysDB is set"))

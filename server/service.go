@@ -282,6 +282,7 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 		if err != nil {
 			return nil, fmt.Errorf("create ssh gateway error: %v", err)
 		}
+		sshGateway.SetProxyGone(func(name string) bool { return !svr.pxyManager.Exist(name) })
 		svr.sshTunnelGateway = sshGateway
 		log.Infof("frps sshTunnelGateway listen on port %d", cfg.SSHTunnelGateway.BindPort)
 	}

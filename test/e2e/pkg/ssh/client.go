@@ -14,6 +14,7 @@ type TunnelClient struct {
 
 	sshConn *ssh.Client
 	ln      net.Listener
+	closed  chan struct{}
 }
 
 func NewTunnelClient(localAddr string, sshServer string, commands string) *TunnelClient {
@@ -35,6 +36,11 @@ func (c *TunnelClient) Start() error {
 		return err
 	}
 	c.sshConn = conn
+	c.closed = make(chan struct{})
+	go func() {
+		_ = conn.Wait()
+		close(c.closed)
+	}()
 
 	l, err := conn.Listen("tcp", "0.0.0.0:80")
 	if err != nil {
@@ -58,6 +64,11 @@ func (c *TunnelClient) Start() error {
 
 	go c.serveListener()
 	return nil
+}
+
+// Closed is closed once the SSH connection has ended, from either side.
+func (c *TunnelClient) Closed() <-chan struct{} {
+	return c.closed
 }
 
 func (c *TunnelClient) Close() {
